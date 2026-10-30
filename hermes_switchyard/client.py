@@ -24,6 +24,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_ENDPOINT = "https://openrouter.ai/api/alpha/decisions"
 TYPESAFE_ENDPOINT = "https://api.typesafe.ai/v1/systemone"
+# Local laya (ModernBERT decision model) served by ollama on horza via tailscale serve;
+# same TypeSafe systemone request shape, keyless, tailnet-only.
+LAYA_ENDPOINT = "https://horza.mermaid-darter.ts.net/v1/systemone"
 OPENROUTER_APP_HEADERS = {
     "HTTP-Referer": "https://github.com/bgrablin/hermes-switchyard",
     "X-Title": "Hermes-Switchyard",
@@ -32,8 +35,9 @@ OPENROUTER_APP_HEADERS = {
 }
 OPENROUTER_MODELS = frozenset({"typesafe/jev-1.13", "typesafe/jev-1.13-20260917"})
 TYPESAFE_MODELS = frozenset({"jev-latest", "jev-1.13", "jev-1.13.0", "jev-1.14", "jev-1.14.0"})
-ALLOWED_ENDPOINTS = frozenset({DEFAULT_ENDPOINT, TYPESAFE_ENDPOINT})
-ALLOWED_MODELS = OPENROUTER_MODELS | TYPESAFE_MODELS
+LAYA_MODELS = frozenset({"laya"})
+ALLOWED_ENDPOINTS = frozenset({DEFAULT_ENDPOINT, TYPESAFE_ENDPOINT, LAYA_ENDPOINT})
+ALLOWED_MODELS = OPENROUTER_MODELS | TYPESAFE_MODELS | LAYA_MODELS
 EXPECTED_MODEL = "typesafe/jev-1.13"
 MAX_QUESTIONS_PER_REQUEST = 255
 MAX_REQUEST_BYTES = 96_000
@@ -423,6 +427,8 @@ def _valid_model_slug(model: Any, endpoint: str | None = None) -> bool:
         return model in OPENROUTER_MODELS
     if endpoint == TYPESAFE_ENDPOINT:
         return model in TYPESAFE_MODELS
+    if endpoint == LAYA_ENDPOINT:
+        return model in LAYA_MODELS
     return model in ALLOWED_MODELS
 
 
@@ -784,10 +790,13 @@ class DecisionClient:
         if self._url.query:
             path += f"?{self._url.query}"
         headers = {
-            "Authorization": "Bearer " + self.api_key,
             "Content-Type": "application/json",
             "Connection": "keep-alive",
         }
+        # Keyed hosts only: the local laya endpoint is keyless and must not
+        # receive a placeholder credential.
+        if self.endpoint != LAYA_ENDPOINT:
+            headers["Authorization"] = "Bearer " + self.api_key
         if self.endpoint == DEFAULT_ENDPOINT:
             headers.update(OPENROUTER_APP_HEADERS)
         allow_stale_retry = True
