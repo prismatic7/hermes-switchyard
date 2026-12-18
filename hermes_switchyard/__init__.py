@@ -23,6 +23,7 @@ from .client import (
     DEFAULT_ENDPOINT,
     DEFAULT_OPERATION_DEADLINE_SECONDS,
     EXPECTED_MODEL,
+    LAYA_ENDPOINT,
     MAX_DECISION_REQUESTS,
     TYPESAFE_ENDPOINT,
     DecisionClient,
@@ -114,7 +115,7 @@ _ROUTE_STATUS: dict[str, Any] = {}
 _LIVE_STATUS_READERS: dict[str, Callable[[], dict[str, Any]]] = {}
 
 # Providers a Jev route can resolve to, each with its own credential.
-PROVIDERS = ("typesafe", "openrouter")
+PROVIDERS = ("typesafe", "openrouter", "laya")
 CACHE_LOCKED_ENGINE_NAME = "switchyard-cache-locked"
 DEFAULT_HERMES_CONTEXT_ENGINE = "compressor"
 
@@ -2018,7 +2019,7 @@ def _setup_cli(parser):
     test.add_argument("--human", action="store_true", dest="human_output", help="Show a brief connectivity result")
     test.add_argument("--live", action="store_true", help="Confirm that this may make a billed request")
     test.add_argument("--public-or-sanitized-data-ack", action="store_true", dest="public_or_sanitized_data_ack")
-    test.add_argument("--provider", choices=("auto", "typesafe", "openrouter"), default="auto")
+    test.add_argument("--provider", choices=("auto", "typesafe", "openrouter", "laya"), default="auto")
     parser.set_defaults(func=_cli_handler)
 
 
@@ -2028,14 +2029,17 @@ def _secret(provider: str = "auto"):
         "typesafe": ("TYPESAFE_API_KEY",),
         "openrouter": ("OPENROUTER_API_KEY",),
         "auto": ("TYPESAFE_API_KEY", "OPENROUTER_API_KEY"),
+        # Keyless host; DecisionClient requires a non-empty string, which is
+        # never sent (Authorization is omitted on the laya endpoint).
+        "laya": (),
     }
     if provider not in names:
-        raise ValueError("jev_provider must be auto, typesafe, or openrouter")
+        raise ValueError("jev_provider must be auto, typesafe, openrouter, or laya")
     for name in names[provider]:
         value = str(scoped_value(name) or "").strip()
         if value:
             return value
-    return ""
+    return "local" if provider == "laya" else ""
 
 
 def _partial_accounting(exc_partial: Any) -> dict[str, Any]:
@@ -2210,24 +2214,31 @@ def register(ctx):
         provider = "auto" if not provider_explicit else configured_provider
         configured_endpoint = DEFAULT_ENDPOINT if not endpoint_explicit else configured_endpoint_value
         configured_model = ctx_get_config(ctx, "jev_model", default=None)
-        if provider not in {"auto", "typesafe", "openrouter"}:
-            raise ValueError("jev_provider must be auto, typesafe, or openrouter")
-        if configured_endpoint not in {DEFAULT_ENDPOINT, TYPESAFE_ENDPOINT}:
+        if provider not in {"auto", "typesafe", "openrouter", "laya"}:
+            raise ValueError("jev_provider must be auto, typesafe, openrouter, or laya")
+        if configured_endpoint not in {DEFAULT_ENDPOINT, TYPESAFE_ENDPOINT, LAYA_ENDPOINT}:
             raise ValueError("api_endpoint must be one of the fixed Jev endpoints")
         if provider_explicit and endpoint_explicit and (
             (provider == "openrouter" and configured_endpoint == TYPESAFE_ENDPOINT)
             or (provider == "typesafe" and configured_endpoint == DEFAULT_ENDPOINT)
+            or (provider == "laya" and configured_endpoint in {DEFAULT_ENDPOINT, TYPESAFE_ENDPOINT})
+            or (provider in {"openrouter", "typesafe"} and configured_endpoint == LAYA_ENDPOINT)
         ):
             raise ValueError("jev_provider and api_endpoint select different providers")
-        if configured_endpoint != DEFAULT_ENDPOINT:
+        if configured_endpoint == LAYA_ENDPOINT:
+            provider = "laya"
+        elif configured_endpoint != DEFAULT_ENDPOINT:
             provider = "typesafe"
         elif provider == "auto":
             try:
                 provider = "typesafe" if _secret("typesafe") else "openrouter"
             except Exception:
                 provider = "openrouter"
-        endpoint = TYPESAFE_ENDPOINT if provider == "typesafe" else DEFAULT_ENDPOINT
-        model = configured_model or ("jev-latest" if provider == "typesafe" else EXPECTED_MODEL)
+        if provider == "laya":
+            endpoint, model = LAYA_ENDPOINT, (configured_model or "laya")
+        else:
+            endpoint = TYPESAFE_ENDPOINT if provider == "typesafe" else DEFAULT_ENDPOINT
+            model = configured_model or ("jev-latest" if provider == "typesafe" else EXPECTED_MODEL)
         return endpoint, model, provider
 
     def client():
