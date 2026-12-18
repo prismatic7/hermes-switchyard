@@ -1665,8 +1665,11 @@ def _cli_handler(args):
         if not key:
             connectivity_result({"status": "failed", "reason": "credential_required"})
             return 1
-        endpoint = TYPESAFE_ENDPOINT if provider == "typesafe" else DEFAULT_ENDPOINT
-        model = "jev-latest" if provider == "typesafe" else EXPECTED_MODEL
+        if provider == "laya":
+            endpoint, model = LAYA_ENDPOINT, "laya"
+        else:
+            endpoint = TYPESAFE_ENDPOINT if provider == "typesafe" else DEFAULT_ENDPOINT
+            model = "jev-latest" if provider == "typesafe" else EXPECTED_MODEL
         active_client = DecisionClient(api_key=key, endpoint=endpoint, model=model)
         try:
             result = active_client.decide(
